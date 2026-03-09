@@ -1,0 +1,671 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PixelFrame</title>
+    <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Press+Start+2P&display=swap" rel="stylesheet">
+    <style>
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+        :root {
+            --bg: #0a0a0f;
+            --border: #1e1e2e;
+            --accent: #c084fc;
+            --accent2: #f0abfc;
+            --text: #e2e8f0;
+            --muted: #475569;
+            --ui-bg: rgba(10, 10, 15, 0.85);
+            --pixel-size: 2px;
+        }
+
+        html, body {
+            width: 100%; height: 100%;
+            background: var(--bg);
+            color: var(--text);
+            font-family: 'Share Tech Mono', monospace;
+            overflow: hidden;
+        }
+
+        /* ─── Canvas Layer ─── */
+        #canvas-wrap {
+            position: fixed;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: var(--bg);
+        }
+
+        #art {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;       /* fills screen, crops to fit — living canvas */
+            object-position: center;
+            display: block;
+            transition: opacity 0.6s ease;
+            image-rendering: pixelated;
+            image-rendering: crisp-edges;
+        }
+
+        #art.fade-out { opacity: 0; }
+        #art.fade-in  { opacity: 1; }
+
+        /* Scanline + vignette overlay */
+        #overlay {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            background:
+                repeating-linear-gradient(
+                    0deg,
+                    transparent,
+                    transparent 2px,
+                    rgba(0,0,0,0.06) 2px,
+                    rgba(0,0,0,0.06) 4px
+                ),
+                radial-gradient(ellipse at center, transparent 40%, rgba(0,0,0,0.65) 100%);
+            z-index: 10;
+        }
+
+        /* ─── HUD ─── */
+        #hud {
+            position: fixed;
+            inset: 0;
+            z-index: 20;
+            pointer-events: none;
+        }
+
+        /* Top bar */
+        #top-bar {
+            position: absolute;
+            top: 0; left: 0; right: 0;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 14px 20px;
+            background: linear-gradient(to bottom, rgba(0,0,0,0.7), transparent);
+        }
+
+        #logo {
+            font-family: 'Press Start 2P', monospace;
+            font-size: 11px;
+            letter-spacing: 0.05em;
+            color: var(--accent2);
+            text-shadow: 0 0 12px var(--accent);
+        }
+
+        #logo span {
+            color: var(--muted);
+            font-size: 9px;
+        }
+
+        #timer-ring {
+            width: 36px; height: 36px;
+            position: relative;
+        }
+        #timer-ring svg {
+            transform: rotate(-90deg);
+            width: 100%; height: 100%;
+        }
+        #timer-ring circle.track {
+            fill: none;
+            stroke: rgba(255,255,255,0.08);
+            stroke-width: 3;
+        }
+        #timer-ring circle.progress {
+            fill: none;
+            stroke: var(--accent);
+            stroke-width: 3;
+            stroke-linecap: round;
+            stroke-dasharray: 88;
+            stroke-dashoffset: 88;
+            transition: stroke-dashoffset 1s linear;
+        }
+
+        /* Bottom bar */
+        #bottom-bar {
+            position: absolute;
+            bottom: 0; left: 0; right: 0;
+            display: flex;
+            align-items: flex-end;
+            justify-content: space-between;
+            padding: 16px 20px 20px;
+            background: linear-gradient(to top, rgba(0,0,0,0.75), transparent);
+            gap: 12px;
+        }
+
+        #title-block {
+            flex: 1;
+            min-width: 0;
+            transform: translateY(4px);
+            opacity: 0;
+            transition: all 0.5s ease 0.3s;
+        }
+        #title-block.show { transform: translateY(0); opacity: 1; }
+
+        #art-title {
+            font-family: 'Share Tech Mono', monospace;
+            font-size: 13px;
+            color: #fff;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            text-shadow: 0 1px 6px rgba(0,0,0,0.9);
+            line-height: 1.4;
+        }
+
+        #art-meta {
+            font-size: 10px;
+            color: var(--muted);
+            margin-top: 3px;
+        }
+
+        /* Controls */
+        #controls {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+            pointer-events: all;
+            flex-shrink: 0;
+        }
+
+        .ctrl-btn {
+            background: rgba(255,255,255,0.06);
+            border: 1px solid rgba(255,255,255,0.1);
+            color: var(--text);
+            width: 36px; height: 36px;
+            border-radius: 8px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 15px;
+            transition: background 0.15s, border-color 0.15s, transform 0.1s;
+            backdrop-filter: blur(6px);
+            -webkit-backdrop-filter: blur(6px);
+        }
+        .ctrl-btn:hover {
+            background: rgba(192, 132, 252, 0.2);
+            border-color: var(--accent);
+            transform: scale(1.08);
+        }
+        .ctrl-btn:active { transform: scale(0.94); }
+        .ctrl-btn.active {
+            background: rgba(192, 132, 252, 0.25);
+            border-color: var(--accent2);
+            color: var(--accent2);
+        }
+
+        /* ─── Status Toast ─── */
+        #toast {
+            position: fixed;
+            top: 56px;
+            left: 50%;
+            transform: translateX(-50%) translateY(-8px);
+            background: rgba(10,10,15,0.9);
+            border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 8px;
+            padding: 7px 16px;
+            font-size: 10px;
+            color: var(--muted);
+            z-index: 30;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.3s, transform 0.3s;
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            white-space: nowrap;
+        }
+        #toast.show {
+            opacity: 1;
+            transform: translateX(-50%) translateY(0);
+        }
+
+        /* ─── Info Panel ─── */
+        #info-panel {
+            position: fixed;
+            top: 60px; right: 16px;
+            width: 220px;
+            background: rgba(10,10,15,0.92);
+            border: 1px solid rgba(255,255,255,0.08);
+            border-radius: 12px;
+            padding: 16px;
+            z-index: 25;
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            transform: translateX(calc(100% + 20px));
+            opacity: 0;
+            transition: transform 0.35s cubic-bezier(0.34,1.4,0.64,1), opacity 0.3s;
+            pointer-events: none;
+        }
+        #info-panel.open {
+            transform: translateX(0);
+            opacity: 1;
+            pointer-events: all;
+        }
+
+        .panel-label {
+            font-size: 9px;
+            color: var(--muted);
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+            margin-bottom: 4px;
+        }
+        .panel-val {
+            font-size: 11px;
+            color: var(--text);
+            margin-bottom: 12px;
+            line-height: 1.5;
+        }
+        .panel-val a {
+            color: var(--accent2);
+            text-decoration: none;
+        }
+        .panel-val a:hover { text-decoration: underline; }
+
+        /* ─── Loading Pulse ─── */
+        @keyframes pulse {
+            0%, 100% { opacity: 0.3; }
+            50% { opacity: 1; }
+        }
+        #loading-screen {
+            position: fixed;
+            inset: 0;
+            z-index: 50;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: var(--bg);
+            gap: 20px;
+            transition: opacity 0.6s;
+        }
+        #loading-screen.hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+        #loading-logo {
+            font-family: 'Press Start 2P', monospace;
+            font-size: 18px;
+            color: var(--accent2);
+            text-shadow: 0 0 20px var(--accent);
+            animation: pulse 1.5s ease-in-out infinite;
+        }
+        #loading-sub {
+            font-size: 10px;
+            color: var(--muted);
+            letter-spacing: 0.15em;
+        }
+
+        /* ─── Fit-mode toggle ─── */
+        #art.contain-mode {
+            object-fit: contain;
+        }
+
+        /* ─── Idle / UI hide ─── */
+        #hud, #overlay, #toast {
+            transition: opacity 0.8s ease;
+        }
+        body.ui-hidden #hud,
+        body.ui-hidden #toast {
+            opacity: 0;
+            pointer-events: none;
+        }
+        body.ui-hidden {
+            cursor: none;
+        }
+
+        /* ─── Pixelate effect ─── */
+        #art.pixelate {
+            filter: contrast(1.1) saturate(1.2);
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Loading screen -->
+    <div id="loading-screen">
+        <div id="loading-logo">PIXELFRAME</div>
+        <div id="loading-sub">fetching art from the void...</div>
+    </div>
+
+    <!-- Living canvas -->
+    <div id="canvas-wrap">
+        <img id="art" alt="Pixel Art" src="">
+    </div>
+
+    <!-- Scanlines + vignette -->
+    <div id="overlay"></div>
+
+    <!-- HUD -->
+    <div id="hud">
+        <div id="top-bar">
+            <div id="logo">PIXELFRAME <span>// r/pixelart</span></div>
+            <div id="timer-ring">
+                <svg viewBox="0 0 36 36">
+                    <circle class="track" cx="18" cy="18" r="14"/>
+                    <circle class="progress" id="timer-arc" cx="18" cy="18" r="14"/>
+                </svg>
+            </div>
+        </div>
+
+        <div id="bottom-bar">
+            <div id="title-block">
+                <div id="art-title">—</div>
+                <div id="art-meta">r/pixelart</div>
+            </div>
+            <div id="controls">
+                <button class="ctrl-btn" id="btn-prev" title="Previous">&#8592;</button>
+                <button class="ctrl-btn" id="btn-next" title="Next">&#8594;</button>
+                <button class="ctrl-btn" id="btn-ban" title="Never show this again" style="font-size:12px; color:#f87171;">&#x2715;</button>
+                <button class="ctrl-btn" id="btn-fit" title="Toggle fit / fill">&#x26F6;</button>
+                <button class="ctrl-btn" id="btn-info" title="Post info">&#9432;</button>
+                <button class="ctrl-btn" id="btn-fs" title="Fullscreen">&#x26F6;</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast -->
+    <div id="toast"></div>
+
+    <!-- Info panel -->
+    <div id="info-panel" id="info-panel">
+        <div class="panel-label">Title</div>
+        <div class="panel-val" id="panel-title">—</div>
+        <div class="panel-label">Upvotes</div>
+        <div class="panel-val" id="panel-score">—</div>
+        <div class="panel-label">Author</div>
+        <div class="panel-val" id="panel-author">—</div>
+        <div class="panel-label">Dimensions</div>
+        <div class="panel-val" id="panel-dims">—</div>
+        <div class="panel-label">Link</div>
+        <div class="panel-val" id="panel-link">—</div>
+    </div>
+
+    <script>
+        // ─── Config ───
+        const REDDIT_URLS = [
+            'https://www.reddit.com/r/pixelart/top.json?limit=100&t=day',
+            'https://www.reddit.com/r/pixelart/top.json?limit=100&t=week',
+            'https://www.reddit.com/r/pixelart/top.json?limit=100&t=month',
+            'https://www.reddit.com/r/pixelart/new.json?limit=100',
+        ];
+        const IMAGE_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.gif'];
+        const CIRCUMFERENCE = 2 * Math.PI * 14;
+        const IDLE_DELAY = 6000;
+
+        // ─── State ───
+        let posts = [];          // current filtered pool
+        let seenUrls = new Set(); // already shown this session
+        let bannedUrls = new Set(); // permanently banned (X button)
+        let currentUrl = null;   // url of currently displayed image
+        let fillMode = true;
+        let infoPanelOpen = false;
+        let idleTimer = null;
+        let isIdle = false;
+        let clockTimer = null;
+
+        // ─── Elements ───
+        const artEl        = document.getElementById('art');
+        const titleEl      = document.getElementById('art-title');
+        const metaEl       = document.getElementById('art-meta');
+        const titleBlock   = document.getElementById('title-block');
+        const toast        = document.getElementById('toast');
+        const timerArc     = document.getElementById('timer-arc');
+        const infoPanel    = document.getElementById('info-panel');
+        const loadingScreen= document.getElementById('loading-screen');
+
+        // ─── Idle logic ───
+        function setIdle() {
+            isIdle = true;
+            document.body.classList.add('ui-hidden');
+            if (infoPanelOpen) toggleInfo();
+        }
+        function wakeUp() {
+            if (isIdle) { isIdle = false; document.body.classList.remove('ui-hidden'); }
+            clearTimeout(idleTimer);
+            idleTimer = setTimeout(setIdle, IDLE_DELAY);
+        }
+        ['mousemove','mousedown','touchstart','touchmove','keydown','scroll','click']
+            .forEach(e => document.addEventListener(e, wakeUp, { passive: true }));
+        idleTimer = setTimeout(setIdle, IDLE_DELAY);
+
+        // ─── Buttons ───
+        document.getElementById('btn-prev').addEventListener('click', () => navigate(-1));
+        document.getElementById('btn-next').addEventListener('click', () => navigate(1));
+        document.getElementById('btn-ban').addEventListener('click', banCurrent);
+        document.getElementById('btn-info').addEventListener('click', toggleInfo);
+        document.getElementById('btn-fit').addEventListener('click', toggleFit);
+        document.getElementById('btn-fs').addEventListener('click', toggleFullscreen);
+
+        document.addEventListener('keydown', e => {
+            if (e.key === 'ArrowRight' || e.key === ' ') navigate(1);
+            if (e.key === 'ArrowLeft') navigate(-1);
+            if (e.key === 'f' || e.key === 'F') toggleFullscreen();
+            if (e.key === 'i' || e.key === 'I') toggleInfo();
+            if (e.key === 'Escape' && infoPanelOpen) toggleInfo();
+        });
+
+        // ─── Utilities ───
+        function showToast(msg, duration = 2200) {
+            toast.textContent = msg;
+            toast.classList.add('show');
+            setTimeout(() => toast.classList.remove('show'), duration);
+        }
+
+        function toggleFullscreen() {
+            if (!document.fullscreenElement) {
+                document.documentElement.requestFullscreen().catch(() => {});
+                document.getElementById('btn-fs').classList.add('active');
+            } else {
+                document.exitFullscreen();
+                document.getElementById('btn-fs').classList.remove('active');
+            }
+        }
+
+        function toggleFit() {
+            fillMode = !fillMode;
+            artEl.classList.toggle('contain-mode', !fillMode);
+            document.getElementById('btn-fit').classList.toggle('active', !fillMode);
+            showToast(fillMode ? 'Mode: Fill (canvas)' : 'Mode: Fit (letterbox)');
+        }
+
+        function toggleInfo() {
+            infoPanelOpen = !infoPanelOpen;
+            infoPanel.classList.toggle('open', infoPanelOpen);
+            document.getElementById('btn-info').classList.toggle('active', infoPanelOpen);
+        }
+
+        function banCurrent() {
+            if (!currentUrl) return;
+            bannedUrls.add(currentUrl);
+            posts = posts.filter(p => p.data.url !== currentUrl);
+            showToast('Image blocked — never showing again');
+            navigate(1);
+        }
+
+        // ─── Clock-aligned timer ───
+        // Fires at :00, :15, :30, :45 of every hour
+        function msUntilNextSlot() {
+            const now = new Date();
+            const mins = now.getMinutes();
+            const secs = now.getSeconds();
+            const ms   = now.getMilliseconds();
+            const slotMins = Math.ceil((mins + secs / 60 + ms / 60000) / 15) * 15;
+            const diffMins = slotMins - mins - secs / 60 - ms / 60000;
+            return Math.max(1000, diffMins * 60 * 1000);
+        }
+
+        function updateTimerArc() {
+            const slot = 15 * 60 * 1000;
+            const now = new Date();
+            const elapsed = ((now.getMinutes() % 15) * 60 + now.getSeconds()) * 1000 + now.getMilliseconds();
+            const fraction = elapsed / slot;
+            timerArc.style.strokeDashoffset = CIRCUMFERENCE * fraction;
+        }
+
+        function scheduleNextSlot() {
+            const delay = msUntilNextSlot();
+            clockTimer = setTimeout(() => {
+                fetchPosts(true); // true = advance to next image
+                scheduleNextSlot();
+            }, delay);
+        }
+
+        // Tick the arc every second
+        setInterval(updateTimerArc, 1000);
+        updateTimerArc();
+
+        // ─── Aspect ratio helpers ───
+        function getScreenRatio() { return window.innerWidth / window.innerHeight; }
+        function getScreenOrientation() { return window.innerWidth >= window.innerHeight ? 'landscape' : 'portrait'; }
+
+        function ratioScore(imgW, imgH) {
+            const screenR = getScreenRatio();
+            const imgR = imgW / imgH;
+            if ((screenR >= 1) !== (imgR >= 1)) return 0;
+            const diff = Math.abs(screenR - imgR) / screenR;
+            return diff <= 0.25 ? (1 - diff) : 0;
+        }
+
+        // ─── Fetch posts from multiple feeds ───
+        async function fetchPosts(advance = false) {
+            try {
+                showToast('Fetching new art...');
+
+                // Fetch all feeds in parallel
+                const results = await Promise.allSettled(
+                    REDDIT_URLS.map(url => fetch(url).then(r => r.json()))
+                );
+
+                const allPosts = [];
+                const seen = new Set();
+                for (const r of results) {
+                    if (r.status !== 'fulfilled') continue;
+                    for (const child of (r.value.data?.children ?? [])) {
+                        const url = child.data?.url;
+                        if (!url || seen.has(url)) continue;
+                        seen.add(url);
+                        allPosts.push(child);
+                    }
+                }
+
+                // Filter: valid image, not banned, correct orientation + ratio
+                const filtered = allPosts.filter(post => {
+                    const url = post.data.url;
+                    if (bannedUrls.has(url)) return false;
+                    if (!IMAGE_EXTENSIONS.some(ext => url.toLowerCase().endsWith(ext))) return false;
+                    const src = post.data.preview?.images?.[0]?.source;
+                    if (!src) return false;
+                    return ratioScore(src.width, src.height) > 0;
+                });
+
+                if (!filtered.length) throw new Error('No matching images found');
+
+                // Sort by ratio score desc, then shuffle within score tiers
+                const scored = filtered
+                    .map(p => ({ p, s: ratioScore(p.data.preview.images[0].source.width, p.data.preview.images[0].source.height) }))
+                    .sort((a, b) => b.s - a.s);
+
+                // Fisher-Yates shuffle the full scored list (preserves variety)
+                for (let i = scored.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [scored[i], scored[j]] = [scored[j], scored[i]];
+                }
+
+                // Remove already-seen URLs from front of queue, append to back
+                // so we exhaust unseen posts before cycling back
+                const unseen = scored.filter(({ p }) => !seenUrls.has(p.data.url));
+                const seen2   = scored.filter(({ p }) =>  seenUrls.has(p.data.url));
+
+                posts = [...unseen, ...seen2].map(({ p }) => p);
+
+                if (advance || !currentUrl) {
+                    pickNext();
+                }
+
+                showToast(`${posts.length} artworks loaded`);
+
+            } catch (err) {
+                console.error(err);
+                showToast('⚠ Could not fetch art — will retry', 4000);
+                loadingScreen.classList.add('hidden');
+            }
+        }
+
+        // ─── Pick next unseen post ───
+        function pickNext() {
+            if (!posts.length) return;
+
+            // Find first post that hasn't been seen; if all seen, reset
+            let next = posts.find(p => !seenUrls.has(p.data.url));
+            if (!next) {
+                seenUrls.clear();
+                next = posts[0];
+            }
+
+            seenUrls.add(next.data.url);
+            displayPost(next);
+        }
+
+        function navigate(dir) {
+            if (!posts.length) return;
+            if (dir > 0) {
+                pickNext();
+            } else {
+                // Go back: find index of current, step back
+                const idx = posts.findIndex(p => p.data.url === currentUrl);
+                const prev = posts[(idx - 1 + posts.length) % posts.length];
+                displayPost(prev);
+            }
+        }
+
+        // ─── Display post ───
+        function displayPost(post) {
+            if (!post) return;
+            const d = post.data;
+            currentUrl = d.url;
+
+            artEl.classList.add('fade-out');
+            titleBlock.classList.remove('show');
+
+            setTimeout(() => {
+                artEl.src = d.url;
+                artEl.alt = d.title || 'Pixel Art';
+                artEl.onload = () => {
+                    artEl.classList.remove('fade-out');
+                    artEl.classList.add('fade-in');
+                    loadingScreen.classList.add('hidden');
+                    titleBlock.classList.add('show');
+                };
+                artEl.onerror = () => {
+                    artEl.classList.remove('fade-out');
+                    pickNext();
+                };
+            }, 400);
+
+            const shortTitle = (d.title?.length > 60) ? d.title.slice(0, 58) + '…' : (d.title || 'Untitled');
+            titleEl.textContent = shortTitle;
+            metaEl.textContent = `u/${d.author} · ↑${d.score?.toLocaleString() ?? '?'}`;
+
+            const src = d.preview?.images?.[0]?.source;
+            document.getElementById('panel-title').textContent = d.title || '—';
+            document.getElementById('panel-score').textContent = d.score?.toLocaleString() ?? '—';
+            document.getElementById('panel-author').textContent = 'u/' + (d.author || '?');
+            document.getElementById('panel-dims').textContent = src ? `${src.width} × ${src.height}` : '—';
+            document.getElementById('panel-link').innerHTML = d.permalink
+                ? `<a href=https://reddit.com${d.permalink} target=_blank>View on Reddit ↗</a>` : '—';
+        }
+
+        // Re-fetch on orientation change
+        window.addEventListener('orientationchange', () => {
+            setTimeout(() => { showToast('Orientation changed — refetching...'); fetchPosts(false); }, 400);
+        });
+
+        // ─── Init ───
+        fetchPosts(true);
+        scheduleNextSlot();
+    </script>
+</body>
+</html>
